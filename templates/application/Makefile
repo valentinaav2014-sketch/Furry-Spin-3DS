@@ -34,8 +34,7 @@ include $(DEVKITARM)/3ds_rules
 TARGET		:=	$(notdir $(CURDIR))
 APP_TITLE := FURRY SPIN 3DS
 APP_DESCRIPTION := A looping furry animation across both screens.
-APP_AUTHOR := Your chosen creator name
-ICON := icon.png
+APP_AUTHOR := Fisshy
 BUILD		:=	build
 SOURCES		:=	source
 DATA		:=	data
