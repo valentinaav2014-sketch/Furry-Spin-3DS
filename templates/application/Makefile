@@ -31,7 +31,7 @@ include $(DEVKITARM)/3ds_rules
 #     - icon.png
 #     - <libctru folder>/default_icon.png
 #---------------------------------------------------------------------------------
-TARGET		:=	$(notdir $(CURDIR))
+TARGET := Furry-Spin-3DS
 APP_TITLE := FURRY SPIN 3DS
 APP_DESCRIPTION := A looping furry animation across both screens.
 APP_AUTHOR := Fisshy
