@@ -1,3 +1,6 @@
+#define DR_MP3_IMPLEMENTATION
+#include "dr_mp3.h"
+
 #include <3ds.h>
 #include <stdio.h>
 
