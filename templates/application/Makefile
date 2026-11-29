@@ -40,7 +40,7 @@ SOURCES		:=	source
 DATA		:=	data
 INCLUDES	:=	include
 GRAPHICS	:=	gfx
-GFXBUILD	:=	$(BUILD)
+GFXBUILD := $(ROMFS)/gfx
 ROMFS		:=	romfs
 #GFXBUILD	:=	$(ROMFS)/gfx
 
