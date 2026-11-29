@@ -2,8 +2,10 @@
 #include "dr_mp3.h"
 
 #include <3ds.h>
+#include <citro2d.h>
 #include <stdio.h>
 #include <string.h>
+#include "animation_t3x.h"
 
 #define FRAMES_PER_BUFFER 4096
 
