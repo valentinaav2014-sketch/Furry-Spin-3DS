@@ -1,3 +1,4 @@
+
 #define DR_MP3_IMPLEMENTATION
 #include "dr_mp3.h"
 
@@ -8,6 +9,8 @@
 #include "animation_t3x.h"
 
 #define FRAMES_PER_BUFFER 4096
+#define FRAME_DELAY 50
+#define FRAME_COUNT 16
 
 static bool queueBuffer(
     drmp3* mp3,
@@ -53,56 +56,55 @@ int main(int argc, char* argv[])
     printf("FURRY SPIN 3DS!!\n\n");
     printf("Preparing the spin...\n");
 
+    bool romfsReady = false;
+    bool ndspReady = false;
+    bool mp3Ready = false;
+    bool c3dReady = false;
+    bool c2dReady = false;
+
+    drmp3 mp3;
+    s16* audio[2] = { NULL, NULL };
+    ndspWaveBuf wave[2] = { 0 };
+
+    C2D_SpriteSheet sheet = NULL;
+    C3D_RenderTarget* top = NULL;
+    C3D_RenderTarget* bottom = NULL;
+
     if (R_FAILED(romfsInit())) {
         printf("\nCould not open RomFS!");
-        goto exit_app;
+        goto cleanup;
     }
+    romfsReady = true;
 
     if (R_FAILED(ndspInit())) {
         printf("\nCould not initialize audio!");
-        romfsExit();
-        goto exit_app;
+        goto cleanup;
     }
-
-    drmp3 mp3;
+    ndspReady = true;
 
     if (!drmp3_init_file(&mp3, "romfs:/music.mp3", NULL)) {
         printf("\nCould not open music.mp3!");
-        ndspExit();
-        romfsExit();
-        goto exit_app;
+        goto cleanup;
     }
+    mp3Ready = true;
 
     u32 channels = mp3.channels;
 
     if (channels != 1 && channels != 2) {
         printf("\nUnsupported audio channels!");
-        drmp3_uninit(&mp3);
-        ndspExit();
-        romfsExit();
-        goto exit_app;
+        goto cleanup;
     }
-
-    s16* audio[2];
 
     audio[0] = linearAlloc(
         FRAMES_PER_BUFFER * channels * sizeof(s16)
     );
-
     audio[1] = linearAlloc(
         FRAMES_PER_BUFFER * channels * sizeof(s16)
     );
 
     if (!audio[0] || !audio[1]) {
         printf("\nNot enough audio memory!");
-
-        if (audio[0]) linearFree(audio[0]);
-        if (audio[1]) linearFree(audio[1]);
-
-        drmp3_uninit(&mp3);
-        ndspExit();
-        romfsExit();
-        goto exit_app;
+        goto cleanup;
     }
 
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
@@ -116,13 +118,10 @@ int main(int argc, char* argv[])
             : NDSP_FORMAT_STEREO_PCM16
     );
 
-    float mix[12] = {0};
+    float mix[12] = { 0 };
     mix[0] = 1.0f;
     mix[1] = 1.0f;
     ndspChnSetMix(0, mix);
-
-    ndspWaveBuf wave[2];
-    memset(wave, 0, sizeof(wave));
 
     bool reachedEnd = false;
 
@@ -136,14 +135,54 @@ int main(int argc, char* argv[])
 
     if (!first && !second) {
         printf("\nThe music could not be decoded!");
-        goto cleanup_audio;
+        goto cleanup;
+    }
+
+    sheet = C2D_SpriteSheetLoadFromMem(
+        animation_t3x,
+        animation_t3x_size
+    );
+
+    if (!sheet || C2D_SpriteSheetCount(sheet) < FRAME_COUNT) {
+        printf("\nCould not load the animation!");
+        goto cleanup;
+    }
+
+    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
+    c3dReady = true;
+
+    if (!C2D_Init(C2D_DEFAULT_MAX_OBJECTS)) {
+        printf("\nCould not initialize graphics!");
+        goto cleanup;
+    }
+    c2dReady = true;
+
+    C2D_Prepare();
+
+    top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+    bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+
+    if (!top || !bottom) {
+        printf("\nCould not create screen targets!");
+        goto cleanup;
     }
 
     printf("\nSpin loaded!");
-    printf("\nPlaying music...");
+    svcSleepThread(1500000000LL);
+
+    u32 frameIndex = 0;
+    u64 lastFrameTime = osGetTime();
 
     bool waiting = false;
     u64 waitStart = 0;
+
+    C2D_Image frame = C2D_SpriteSheetGetImage(sheet, 0);
+
+    float scale = 480.0f / frame.subtex->height;
+    float imageWidth = frame.subtex->width * scale;
+
+    float topX = (400.0f - imageWidth) / 2.0f;
+    float bottomX = (320.0f - imageWidth) / 2.0f;
 
     while (aptMainLoop()) {
         hidScanInput();
@@ -152,6 +191,13 @@ int main(int argc, char* argv[])
 
         if (kDown & KEY_START)
             break;
+
+        u64 now = osGetTime();
+
+        while (now - lastFrameTime >= FRAME_DELAY) {
+            frameIndex = (frameIndex + 1) % FRAME_COUNT;
+            lastFrameTime += FRAME_DELAY;
+        }
 
         for (int i = 0; i < 2; i++) {
             if (wave[i].status == NDSP_WBUF_DONE && !reachedEnd) {
@@ -174,15 +220,17 @@ int main(int argc, char* argv[])
         if (reachedEnd && finished) {
             if (!waiting) {
                 waiting = true;
-                waitStart = osGetTime();
+                waitStart = now;
             }
 
-            if (osGetTime() - waitStart >= 3000) {
+            if (now - waitStart >= 3000) {
                 if (!drmp3_seek_to_pcm_frame(&mp3, 0))
                     break;
 
                 reachedEnd = false;
                 waiting = false;
+
+                memset(wave, 0, sizeof(wave));
 
                 queueBuffer(
                     &mp3, &wave[0], audio[0],
@@ -196,20 +244,52 @@ int main(int argc, char* argv[])
             }
         }
 
-        gfxFlushBuffers();
-        gfxSwapBuffers();
-        gspWaitForVBlank();
+        frame = C2D_SpriteSheetGetImage(sheet, frameIndex);
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+
+        C2D_TargetClear(
+            top,
+            C2D_Color32(255, 255, 255, 255)
+        );
+
+        C2D_SceneBegin(top);
+
+        C2D_DrawImageAt(
+            frame, topX, 0, 0.5f,
+            NULL, scale, scale
+        );
+
+        C2D_TargetClear(
+            bottom,
+            C2D_Color32(255, 255, 255, 255)
+        );
+
+        C2D_SceneBegin(bottom);
+
+        C2D_DrawImageAt(
+            frame, bottomX, -240, 0.5f,
+            NULL, scale, scale
+        );
+
+        C3D_FrameEnd(0);
     }
 
-cleanup_audio:
+cleanup:
     ndspChnWaveBufClear(0);
-    linearFree(audio[0]);
-    linearFree(audio[1]);
-    drmp3_uninit(&mp3);
-    ndspExit();
-    romfsExit();
 
-exit_app:
+    if (audio[0]) linearFree(audio[0]);
+    if (audio[1]) linearFree(audio[1]);
+
+    if (sheet) C2D_SpriteSheetFree(sheet);
+
+    if (c2dReady) C2D_Fini();
+    if (c3dReady) C3D_Fini();
+
+    if (mp3Ready) drmp3_uninit(&mp3);
+    if (ndspReady) ndspExit();
+    if (romfsReady) romfsExit();
+
     gfxExit();
     return 0;
 }
